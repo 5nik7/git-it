@@ -78,7 +78,8 @@ Print the HTTPS form of the selected SSH or HTTPS URL. May be combined with
 ports. Local paths and unsupported transports produce an empty field.
 .TP
 .B -s, --short, --view default|short|verbose
-Select the human status view. The verbose view adds metadata and status codes.
+Select the human status view.
+The verbose view adds per-repository counts and status codes.
 .TP
 .B --full-paths
 Show absolute paths in human status reports.
@@ -171,12 +172,17 @@ styles, Git and file colors, icons and layout.
 Standalone defaults apply elsewhere.
 Human info and status abbreviate home paths using a tilde.
 Use status --full-paths for literal absolute paths.
-Terminal reports open with one blank line. Default info and status show the
-root heading and metadata box, followed by consecutive submodule rows. The
+Terminal reports open with one blank line. Default status boxes the root
+worktree state and its staged, unstaged, untracked and conflicted path counts.
+A path with staged and unstaged changes counts in both. Unmerged paths count
+only as conflicts. Default info boxes the root repository metadata.
+The root box is followed by consecutive submodule rows. The
 last submodule's guide continues to the Wiki when it is displayed. A lone
 repository omits the outer guide. Submodule reports name the originally
 targeted repository and branch above the selected results.
 Status groups files by their complete index and worktree state.
+Outer guides and box borders use the theme's lighter_background foreground.
+File guides use the foreground of their Git status group.
 Operations show the root once and relative descendant paths; a dot means the
 operation root. Routine successes use one line unless verbose output is enabled.
 .PP

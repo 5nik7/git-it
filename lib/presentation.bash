@@ -377,17 +377,18 @@ ui_width() {
 # Escape values before measuring them. Wrap them inside the box, never
 # including ANSI in the measurements or breaking an escape sequence.
 ui_tree_box() {
-    local gutter=$1 label value i j ch n width longest=0 cells line amount edge labelwidth=0
-    local -a fields=("${@:2}")
+    local gutter=$1 label value style i j ch n width longest=0 cells line amount edge labelwidth=0
+    local -a fields=("${@:2}") styles=()
     ui_columns
     for ((i=0; i<${#fields[@]}; i+=2)); do
         label=${fields[i]}; ((${#label} <= labelwidth)) || labelwidth=${#label}
         display "${fields[i+1]:-unavailable}"; fields[i+1]=$REPLY
         ui_width "$REPLY"; ((REPLY <= longest)) || longest=$REPLY
+        if [[ $label == Status ]]; then ui_git_style "${fields[i+1]}"; styles[i]=$REPLY; fi
     done
     width=$((UI_COLUMNS-${#gutter}-labelwidth-6))
     if ((width < 2)); then
-        for ((i=0; i<${#fields[@]}; i+=2)); do ui_spans 0 "$gutter" "$TREE_COLOR" "${fields[i]} " "$BLUE" "${fields[i+1]}" ''; done
+        for ((i=0; i<${#fields[@]}; i+=2)); do ui_spans 0 "$gutter" "$TREE_COLOR" "${fields[i]} " "$BLUE" "${fields[i+1]}" "${styles[i]:-}"; done
         return
     fi
     ((longest <= width)) || longest=$width
@@ -395,17 +396,17 @@ ui_tree_box() {
     local left="$TREE_COLOR$gutter$TREE_BAR${TREE_COLOR:+$RESET}" right="$TREE_COLOR$TREE_BAR${TREE_COLOR:+$RESET}"
     printf '%s\n' "$TREE_COLOR$gutter$TREE_TL$edge$TREE_TR${TREE_COLOR:+$RESET}"
     for ((i=0; i<${#fields[@]}; i+=2)); do
-        label=${fields[i]}; value=${fields[i+1]}; line='' cells=0
+        label=${fields[i]}; value=${fields[i+1]}; style=${styles[i]:-}; line='' cells=0
         for ((j=0; j<${#value}; j++)); do
             ch=${value:j:1}; ui_cell_width "$ch"; n=$REPLY
             if ((cells && cells+n>longest)); then
-                printf '%s %s%-*s%s  %s%*s %s\n' "$left" "$BLUE" "$labelwidth" "$label" "${BLUE:+$RESET}" "$line" "$((longest-cells))" '' "$right"
+                printf '%s %s%-*s%s  %s%*s %s\n' "$left" "$BLUE" "$labelwidth" "$label" "${BLUE:+$RESET}" "$style$line${style:+$RESET}" "$((longest-cells))" '' "$right"
                 label='' line='' cells=0
             fi
             line+=$ch; ((cells+=n))
         done
         amount=$((longest-cells)); ((amount>=0)) || amount=0
-        printf '%s %s%-*s%s  %s%*s %s\n' "$left" "$BLUE" "$labelwidth" "$label" "${BLUE:+$RESET}" "$line" "$amount" '' "$right"
+        printf '%s %s%-*s%s  %s%*s %s\n' "$left" "$BLUE" "$labelwidth" "$label" "${BLUE:+$RESET}" "$style$line${style:+$RESET}" "$amount" '' "$right"
     done
     printf '%s\n' "$TREE_COLOR$gutter$TREE_BL$edge$TREE_BR${TREE_COLOR:+$RESET}"
 }

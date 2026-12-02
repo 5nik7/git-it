@@ -49,10 +49,13 @@ class StatusTests(unittest.TestCase):
         self.assertIn("[R ] staged renamed (1)", verbose)
         self.assertIn(r"file → renamed with\x09λ", verbose)
         self.assertIn(r"unknown\x0a\x1b", verbose)
-        self.assertIn("refs/remotes/origin/main", verbose)
-        self.assertIn("https://example.invalid/group/repo.git", verbose)
-        self.assertNotIn("SECRET", verbose)
-        self.assertNotIn("PRIVATE", verbose)
+        self.assertRegex(verbose, r'(?m)^│ Staged +1 +│$')
+        self.assertRegex(verbose, r'(?m)^│ Untracked +1 +│$')
+        info = self.cli(root, "info", "--verbose", "--no-color").stdout
+        self.assertIn("refs/remotes/origin/main", info)
+        self.assertIn("https://example.invalid/group/repo.git", info)
+        self.assertNotIn("SECRET", info)
+        self.assertNotIn("PRIVATE", info)
 
     def test_dirty_submodules_include_clean_child_at_a_different_gitlink(self):
         parent = self.fixture.repo("parent")
@@ -110,6 +113,10 @@ class StatusTests(unittest.TestCase):
         self.assertTrue(report["complete"])
         self.assertEqual(report["repositories"][0]["status"], "conflict")
         grouped = self.cli(repo, "status", "--view", "default", "--no-color").stdout
+        self.assertRegex(grouped, r'(?m)^│ Status +conflict +│$')
+        self.assertRegex(grouped, r'(?m)^│ Conflicts +1 +│$')
+        self.assertRegex(grouped, r'(?m)^│ Staged +0 +│$')
+        self.assertRegex(grouped, r'(?m)^│ Unstaged +0 +│$')
         self.assertRegex(grouped, r'(?m)^conflict: both modified \(1\)$')
         self.assertRegex(grouped, r'(?m)^untracked \(2\)\n├ a\n└ z$')
         short = self.cli(repo, "-s", "--short", "--no-color").stdout

@@ -185,8 +185,8 @@ a terminal and no `NO_COLOR`; explicit always overrides that variable.
 Human reports use aligned labels and semantic colors. With Dots available,
 git-it reads the active help, icon, layout, and progress preferences and the
 published Git and file styles. A standalone installation has built-in defaults.
-Terminal reports start with one blank line. In a status tree, the outer guides
-and metadata box border use the theme's `dark_foreground` (gray in standalone
+Terminal reports start with one blank line. The outer guides and box borders
+use the theme's `lighter_background` foreground (gray in standalone
 mode). The inner `├`, `└`, and wrapped `│` use the file's Git status foreground. For example, the file guides under
 `unstaged modified` follow the modified color. These guides remain visible
 with icons or color turned off.
@@ -272,14 +272,18 @@ both paths. Select `--view default|short|verbose`, or use `--short` or
 and format strings retain their path values. The report uses local tracking refs
 and never fetches, initializes children, or refreshes the index.
 
-The default terminal view shows the root host, protocol, remote, upstream,
-owner and path in a box. Each repository row identifies its branch or detached
+The default terminal status view boxes the root worktree state and the numbers
+of staged, unstaged, untracked and conflicted paths. A path with both staged
+and unstaged changes counts in each column. Unmerged paths count only as
+conflicts. Verbose status shows these counts for each available repository.
+The info box shows the host, protocol, remote, upstream, owner and path.
+Each repository row identifies its branch or detached
 commit. The 󱦲 and 󱦳 counters show nonzero ahead and behind counts from local
 tracking refs. GitHub submodules use , other submodules use , and a Wiki uses 󱔘.
 
 Adjacent submodules share consecutive rows. The last direct submodule uses
 `├` when the Wiki follows and `└` when it ends the tree. A repository displayed
-alone starts its metadata box at the left edge. Submodule reports show the
+alone starts its box at the left edge. Submodule reports show the
 original target repository and its branch above the selected repositories,
 including when a filter produces an empty list. Files are grouped by their full
 index and worktree state. `git-it -s` selects status and `git-it status -s`

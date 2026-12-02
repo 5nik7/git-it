@@ -154,16 +154,31 @@ status_tree_row() {
         if [[ -n ${reasons[$dir]:-} ]]; then ui_spans 0 "$body" "$TREE_COLOR" 'Reason  ' "$YELLOW" "${reasons[$dir]}" ''; fi
     fi
     if [[ $state != @(missing|blocked) && ( $view == verbose || $view != short && $dir == "$ROOT" ) ]]; then
-        ui_path "$dir"
-        if [[ -z $HOST || $PROTOCOL == file ]]; then OWNER=''; fi
-        fields+=(Host "$HOST" Protocol "${URL:+$PROTOCOL}" Remote "$REMOTE" Upstream "${tracking#refs/remotes/}" Owner "$OWNER" Root "$REPLY")
-        if [[ $view == verbose ]]; then
-            head=unborn; if text_cmd git -C "$dir" rev-parse --verify HEAD 2>/dev/null; then head=$REPLY; fi
-            fields+=(HEAD "$head" URL "$SAFE_URL" Tracking "${tracking:-unavailable}")
-        fi
-        if [[ $view == verbose && $dir == "$ROOT" && ${REPORT_MODE:-status} == info && -v F[parent] ]]; then
-            ui_path "${F[parent]:-none}"; fields+=(Parent "$REPLY")
-            ui_path "${F[outermost]}"; fields+=(Outermost "$REPLY")
+        if [[ ${REPORT_MODE:-status} == status ]]; then
+            local xy staged=0 unstaged=0 untracked=0 conflicts=0
+            for xy in "${codes[@]}"; do
+                case $xy in
+                    '??') ((untracked+=1)) ;;
+                    '!!') ;;
+                    DD|AU|UD|UA|DU|AA|UU) ((conflicts+=1)) ;;
+                    *)
+                        if [[ ${xy:0:1} != ' ' ]]; then ((staged+=1)); fi
+                        if [[ ${xy:1:1} != ' ' ]]; then ((unstaged+=1)); fi ;;
+                esac
+            done
+            fields+=(Status "$state" Staged "$staged" Unstaged "$unstaged" Untracked "$untracked" Conflicts "$conflicts")
+        else
+            ui_path "$dir"
+            if [[ -z $HOST || $PROTOCOL == file ]]; then OWNER=''; fi
+            fields+=(Host "$HOST" Protocol "${URL:+$PROTOCOL}" Remote "$REMOTE" Upstream "${tracking#refs/remotes/}" Owner "$OWNER" Root "$REPLY")
+            if [[ $view == verbose ]]; then
+                head=unborn; if text_cmd git -C "$dir" rev-parse --verify HEAD 2>/dev/null; then head=$REPLY; fi
+                fields+=(HEAD "$head" URL "$SAFE_URL" Tracking "${tracking:-unavailable}")
+            fi
+            if [[ $view == verbose && $dir == "$ROOT" && ${REPORT_MODE:-status} == info && -v F[parent] ]]; then
+                ui_path "${F[parent]:-none}"; fields+=(Parent "$REPLY")
+                ui_path "${F[outermost]}"; fields+=(Outermost "$REPLY")
+            fi
         fi
     fi
     if ((${#fields[@]})); then ui_tree_box "$bar" "${fields[@]}"; fi

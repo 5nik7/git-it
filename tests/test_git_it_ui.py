@@ -78,7 +78,7 @@ class PresentationTests(unittest.TestCase):
         self.assertEqual(self.probes.read_text(), "probe\nprobe\n")
         self.prefs.write_text("__git.view\tverbose\tliteral\n__format.label_width\t14\tformatting\n"
                               "__format.indent\t3\tformatting\n")
-        self.assertRegex(self.cli("status").stdout, r"(?m)^│ Root +/")
+        self.assertRegex(self.cli("status").stdout, r"(?m)^│ Untracked +1 +│$")
 
     def test_default_scalar_and_structured_routes_skip_dots(self):
         (self.repo / "example.xyz").touch()
@@ -108,11 +108,11 @@ class PresentationTests(unittest.TestCase):
         self.assertRegex(info, r"(?m)^│ Outermost +~ +│$")
         (child / "new file").touch()
         status = child_cli("status", "-v")
-        self.assertRegex(status, r"(?m)^│ Root +~/child +│$")
+        self.assertRegex(status, r"(?m)^│ Untracked +1 +│$")
         self.assertIn("\n└ new file\n", status)
         full = child_cli("status", "-v", "--full-paths")
         self.assertIn(str(child / "new file"), full)
-        self.assertRegex(full, r"(?m)^│ Root +" + re.escape(str(child)) + r" +│$")
+        self.assertIn(str(child), full.splitlines()[1])
         self.assertEqual(child_cli("--get", "root"), str(child) + "\n")
         self.assertEqual(child_cli("--format", "{root}"), str(child) + "\n")
         self.assertEqual(child_cli("path"), str(child) + "\n")
@@ -158,8 +158,16 @@ class PresentationTests(unittest.TestCase):
         for corner in ("│┌", "│└"):
             edge, = (line for line in rows if line.startswith(corner))
             self.assertEqual(set(rows[edge]), {guide}, edge)
-        detail, = (line for line in rows if line.startswith("││ Root "))
+        detail, = (line for line in rows if line.startswith("││ Status "))
         self.assertEqual([rows[detail][i] for i in (0, 1, -1)], [guide] * 3)
+        self.assertEqual(rows[detail][detail.index("modified")], "1;48;5;236;38;5;166")
+        self.assertEqual([line.split()[1:3] for line in rows if line.startswith("││ ")],
+                         [["Status", "modified"], ["Staged", "1"], ["Unstaged", "1"],
+                          ["Untracked", "2"], ["Conflicts", "0"]])
+        info = dict(styled_lines(self.cli("info", "--color=always").stdout))
+        self.assertTrue(any(line.startswith("││ Host ") for line in info))
+        self.assertTrue(any(line.startswith("││ Root ") for line in info))
+        self.assertFalse(any(line.startswith("││ Status ") for line in info))
         child, = (line for line in rows if line.startswith("└ module "))
         self.assertEqual(rows[child][0], guide)
         self.assertEqual(rows["│ untracked (2)"][0], guide)
@@ -189,6 +197,8 @@ class PresentationTests(unittest.TestCase):
         rows = dict(styled_lines(self.cli("status", "--color=always").stdout))
         colors = rows["└ new"]
         self.assertEqual(colors[0], "95")
+        edge, = (line for line in rows if line.startswith("┌"))
+        self.assertEqual(set(rows[edge]), {"90"})
 
     def test_status_wraps_with_sibling_guides_at_terminal_width(self):
         names = ["a" * 150 + ".xyz", "z" * 150 + ".xyz"]

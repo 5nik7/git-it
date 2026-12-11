@@ -199,10 +199,16 @@ Absent metadata is displayed as Not configured.
 Status, sync and publish display delayed progress on stderr. A spinner marks
 active work and a bar shows progress when a count is known. The indicator
 redraws to the available width when the terminal changes size. It appears
-beneath the latest output in direct Termux sessions and on the bottom row
-in tmux and other terminals. It clears before results and prompts. The
-indicator reserves space below existing text, so blank lines can appear
-between results.
+beneath the latest output in direct Termux sessions. The completed heading
+or result already leaves room for the next indicator. If git-it starts on a
+partial line or hands the terminal to a hook or prompt, it reserves one line
+to protect any text there. Other terminals show progress at the bottom.
+.PP
+In tmux, Python 3 and floating pane support allow progress to appear without
+moving the command cursor or adding lines to scrollback. The command runs
+quietly if either is unavailable. Outside tmux, git-it clears the indicator
+while a Git child can open the controlling terminal for credentials, signing,
+or hooks. The indicator clears before results and prompts.
 The spinner uses ASCII in byte-oriented shell locales.
 Both stdout and stderr must be terminals; TERM must be set and not dumb.
 JSON, dry runs and redirected output stay static even with --color always.

@@ -321,7 +321,7 @@ class PresentationTests(unittest.TestCase):
                         self.assertEqual(stderr_text, "")
                     else:
                         if generic:
-                            self.assertTrue(stderr_text.startswith("\x1bD\x1bD\x1b[9999B"))
+                            self.assertTrue(stderr_text.startswith("\x1bD\x1b[A\x1b7"))
                         frames = fixtures.progress_frames(stderr_text.encode())
                         self.assertTrue(frames, stderr_text)
                         for frame in frames:
@@ -331,7 +331,7 @@ class PresentationTests(unittest.TestCase):
                             self.assertEqual(frame.decode()[0] in spinners, mode != "bar")
                             if not multibyte: self.assertTrue(frame.isascii(), frame)
                         self.assertNotRegex(stderr_text, r"\x1b\[[0-9;]*m")
-                        self.assertTrue(stderr_text.endswith("\r\x1b[A\x1b[9999M"))
+                        self.assertTrue(stderr_text.endswith("\x1b8" if generic else "\r\x1b[A\x1b[9999M"))
                 finally:
                     for fd in (out, stdout, err, stderr):
                         os.close(fd)
@@ -357,12 +357,20 @@ class PresentationTests(unittest.TestCase):
         def screen():
             return run("capture-pane", "-p", "-S", "-", "-t", "fixture").splitlines()
 
+        def live():
+            for entry in run("list-panes", "-t", "fixture", "-F", "#{pane_id} #{pane_floating_flag}").splitlines():
+                target, _, floating = entry.partition(" ")
+                if floating == "1":
+                    return run("capture-pane", "-p", "-t", target, check=False).splitlines()
+            return []
+
         def wait(check):
             deadline = time.monotonic() + 5
             while time.monotonic() < deadline:
                 if check(): return
                 time.sleep(.02)
-            self.fail(screen())
+            panes = run("list-panes", "-t", "fixture", "-F", "#{pane_id} #{pane_width}x#{pane_height} #{pane_left},#{pane_top} #{pane_active}")
+            self.fail(f"Source {screen()!r}, floating pane {live()!r}, geometry {panes}")
 
         script = '''
 source "$1/lib/core.bash"
@@ -400,13 +408,15 @@ sleep 6
             run("new-session", "-d", "-s", "fixture", "-x", "40", "-y", "32",
                 "bash", "--noprofile", "--norc", "-uc", script, "bash",
                 str(fixtures.PROJECT), str(root), wrap, str(count))
+            caps = run("list-commands", "new-pane", check=False)
+            if "-X x-position" not in caps or "-Y y-position" not in caps:
+                self.skipTest("tmux floating panes unavailable")
+
             def ready(width):
-                rows = screen()
-                transient = [r for r in rows if r and r not in kept]
-                return (len(transient) == 1 and rows[-1] == transient[0]
-                        and len(transient[0]) == width - 1
-                        and transient[0].endswith("1/4 25%")
-                        and [r for r in rows if r in kept] == kept)
+                rows = live()
+                return (len(rows) == 1 and len(rows[0]) == width - 1
+                        and rows[0].endswith("1/4 25%")
+                        and [r for r in screen() if r] == kept)
             wait(lambda: ready(40))
             run("resize-window", "-t", "fixture", "-x", "132", "-y", "15")
             wait(lambda: ready(132))
@@ -416,19 +426,21 @@ sleep 6
             (root / "release").touch()
             wait(lambda: (root / "painted").exists())
             stale = [line for line in screen() if line]
-            self.assertEqual([r for r in stale if r], kept + [stale[-1]])
-            self.assertIn("Repository ", stale[-1])
-            self.assertLessEqual(len(stale[-1]), 32)
+            self.assertEqual(stale, kept)
             (root / "refresh").touch()
             wait(lambda: ready(32))
             run("set-option", "-g", "status", "off")
             for w, h in ((40, 24), (120, 24), (40, 24), (120, 9), (80, 18), (40, 22), (80, 18)):
                 run("resize-window", "-t", "fixture", "-x", str(w), "-y", str(h))
-                wait(lambda: ready(w))
+                with self.subTest(width=w, height=h):
+                    wait(lambda: ready(w))
             (root / "finish").touch()
-            final = kept + ["Complete"] if wrap == "on" else kept + [" complete"]
+            final = kept + ["Complete"] if wrap == "on" else kept[:-1] + ["Report complete"]
             wait(lambda: final[-1] in screen())
-            self.assertEqual([line for line in screen() if line], final)
+            rows = screen()
+            while rows and not rows[-1]: rows.pop()
+            self.assertEqual(rows, final)
+            self.assertEqual(live(), [])
             self.assertEqual(run("display-message", "-p", "-t", "fixture", "#{wrap_flag}").strip(),
                              "1" if wrap == "on" else "0")
         finally:

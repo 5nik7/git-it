@@ -26,12 +26,23 @@ progress_span() {
 }
 
 progress_clear_footer() {
+    if [[ -n ${PROGRESS_FLOAT_FD:-} ]]; then
+        exec {PROGRESS_FLOAT_FD}>&-
+        PROGRESS_FLOAT_FD=''
+        # A resize trap can interrupt wait before the reader has closed its pane.
+        while ! wait "$PROGRESS_FLOAT_PID" 2>/dev/null; do
+            kill -0 "$PROGRESS_FLOAT_PID" 2>/dev/null || break
+        done
+        return 0
+    fi
     ((PROGRESS_DRAWN)) || return 0
     local geometry rows=${LINES:-24}
     if command -v stty >/dev/null 2>&1 && geometry=$(stty size <&2 2>/dev/null); then
         [[ ${geometry%% *} != 0 ]] && rows=${geometry%% *}
     fi
-    if [[ $rows == 1 || $rows == 2 ]]; then
+    if [[ ${PROGRESS_LAYOUT:-inline} == bottom ]]; then
+        if ((rows>1)); then printf '\033D\033[A\0337\033[B\033[9999M\0338' >&2; fi
+    elif [[ $rows == 1 || $rows == 2 ]]; then
         printf '\r\n' >&2
     else
         printf '\r\033[A\033[9999M' >&2
@@ -44,15 +55,16 @@ progress_worker() {
     trap - EXIT INT TERM HUP
     local width=80 height=24 resize=1 frame=0 spinner='' shown='' row column reserve
     local prefix suffix length inner filled left right empty fill body rest point
-    local install_prefix=${TERMUX__PREFIX:-${PREFIX:-}} bottom=$'\e[9999B' guard=$'\eD\eD'
+    local install_prefix=${TERMUX__PREFIX:-${PREFIX:-}} guard=$'\eD' helper=${BASH_SOURCE[0]%/*}/tmux_progress.py stopping=0
+    PROGRESS_LAYOUT=bottom PROGRESS_FLOAT_FD='' PROGRESS_FLOAT_PID=''
     if [[ -n ${TMUX:-}${TMUX_PANE:-} ]]; then
-        guard=$bottom$guard
+        PROGRESS_LAYOUT=tmux
+        [[ -r $helper ]] && command -v python3 >/dev/null 2>&1 || return 0
+        trap '' PIPE
     elif [[ $install_prefix == */com.termux/files/usr ||
             ( -n ${TERMUX_VERSION:-} && $install_prefix == */usr ) ]]; then
-        bottom=''
-    else
-        # Preserve the top of ordinary viewports when there is already room.
-        guard+=$bottom
+        PROGRESS_LAYOUT=inline
+        [[ ${progress_fresh_line:-0} == 1 ]] || guard+=$'\eD'
     fi
     local geometry term_rows term_columns
     local reset='' fill_style='' empty_style='' boundary_style='' percent_style='' label_style=''
@@ -76,14 +88,14 @@ progress_worker() {
     # Keep cleanup state in that process, outside function-local scope.
     PROGRESS_DRAWN=0
     trap progress_clear_footer EXIT
-    trap 'exit 0' HUP TERM
+    trap 'stopping=1' HUP TERM
     trap 'resize=1' WINCH
-    while kill -0 "$owner" 2>/dev/null; do
+    while (( ! stopping )) && kill -0 "$owner" 2>/dev/null; do
         # EOF or a stop message ends the worker immediately. A timeout draws
         # the next frame; a short operation finishes before its first frame.
         local rc=0
         IFS= read -r -t 0.15 _ || rc=$?
-        ((rc>128)) || break
+        ((rc>128 && !stopping)) || break
         # A background worker may miss WINCH. Refresh periodically even when
         # the Git child is quiet and the inherited shell dimensions are stale.
         if ((resize || frame % 3 == 0)); then
@@ -101,7 +113,7 @@ progress_worker() {
             resize=0
         fi
         ((frame+=1))
-        if ((height<3 || width<2)); then progress_clear_footer; continue; fi
+        if [[ $PROGRESS_LAYOUT != tmux ]] && ((height<3 || width<2)); then progress_clear_footer; continue; fi
         prefix='' suffix='' shown=$label inner=0 row=''
         if [[ $mode != bar ]]; then spinner=${frames:frame%${#frames}:1}; prefix="$spinner "; fi
         if ((total>0)); then suffix=" $completed/$total $((completed*100/total))%"; fi
@@ -152,13 +164,22 @@ progress_worker() {
             progress_span "$shown" "$label_style"
             progress_span "$prefix" "$fill_style"
         fi
-        # A blank guard above the activity protects any unterminated report.
-        # Direct Termux draws inline. Other terminals pin to the bottom;
-        # this also keeps tmux from moving the active row into pane history.
-        reserve=''
-        ((PROGRESS_DRAWN)) || reserve=$guard
-        PROGRESS_DRAWN=1
-        printf '%s\r\033[A\033[9999M\033D%s\r%s\r' "$reserve" "$bottom" "$row" >&2
+        case $PROGRESS_LAYOUT in
+            tmux)
+                if [[ -z $PROGRESS_FLOAT_FD ]]; then
+                    exec {PROGRESS_FLOAT_FD}> >(exec python3 -B "$helper" stream --rows 1) || break
+                    PROGRESS_FLOAT_PID=$!
+                fi
+                printf '%s\n' "$row" 1>&"$PROGRESS_FLOAT_FD" 2>/dev/null || break ;;
+            inline)
+                reserve=''
+                ((PROGRESS_DRAWN)) || reserve=$guard
+                PROGRESS_DRAWN=1
+                printf '%s\r\033[A\033[9999M\033D\r%s\r' "$reserve" "$row" >&2 ;;
+            bottom)
+                PROGRESS_DRAWN=1
+                printf '\033D\033[A\0337\033[B\033[9999M\033[9999B\r%s\0338' "$row" >&2 ;;
+        esac
     done
 }
 
@@ -190,9 +211,14 @@ progress_stop() {
 }
 
 progress_run() {
-    local label=$1 rc; shift
-    progress_start "$label" "${progress_completed:-0}" "${progress_total:-0}"
+    local label=$1 rc controlling_tty=0; shift
+    if { : </dev/tty; } 2>/dev/null; then controlling_tty=1; fi
+    # Hooks and credentials can reopen /dev/tty despite the redirects below.
+    # A floating pane owns a separate surface throughout those calls.
+    if ((controlling_tty)) && [[ -z ${TMUX:-}${TMUX_PANE:-} ]]; then progress_stop
+    else progress_start "$label" "${progress_completed:-0}" "${progress_total:-0}"; fi
     "$@" >/dev/null 2>&1; rc=$?
+    if ((controlling_tty)); then progress_fresh_line=0; fi
     progress_stop
     return "$rc"
 }

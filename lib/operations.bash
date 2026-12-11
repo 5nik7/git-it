@@ -48,6 +48,7 @@ event() {
             fi
         fi
         LAST_EVENT_DIR=$dir
+        if [[ /dev/fd/1 -ef /dev/fd/2 ]]; then progress_fresh_line=1; fi
     fi
 }
 
@@ -579,6 +580,9 @@ operations_main() {
         WIKI_DIGEST=$REPLY
     fi
     operations_heading
+    # The operation heading and the post-confirmation heading end on stdout.
+    local progress_fresh_line=0
+    if [[ /dev/fd/1 -ef /dev/fd/2 ]]; then progress_fresh_line=1; fi
     if [[ $CMD == sync ]]; then
         for selected in "${OP_ROOTS[@]}"; do
             if ((RESULT)) && [[ $selected == "$WIKI_ROOT" ]]; then event "$selected" blocked 'source synchronization failed'; continue; fi
@@ -609,6 +613,7 @@ operations_main() {
         for dir in "${PUB_DIRS[@]}"; do publish_preview "$dir"; done
         if ((!DRY_RUN && PUBLISH_CANDIDATES > 0)); then
             if ((!YES)); then
+                progress_fresh_line=0
                 [[ -t 0 ]] || die 2 'publish requires a terminal confirmation or --yes'
                 if ((JSON)); then
                     local preview_i
@@ -622,7 +627,10 @@ operations_main() {
                 if [[ $answer != y && $answer != Y ]]; then event "$ROOT" cancelled 'nothing committed or pushed'; operations_report; return "$RESULT"; fi
             fi
             OP_PHASE=execution LAST_EVENT_DIR=''
-            if ((!JSON)); then printf '\n'; ui_heading Publishing; fi
+            if ((!JSON)); then
+                printf '\n'; ui_heading Publishing
+                if [[ /dev/fd/1 -ef /dev/fd/2 ]]; then progress_fresh_line=1; fi
+            fi
             progress_total=${#PUB_DIRS[@]}
             for dir in "${PUB_DIRS[@]}"; do
                 parent=${PARENT[$dir]}

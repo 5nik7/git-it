@@ -20,7 +20,7 @@ CLI = PROJECT / "git-it"
 def progress_frames(data):
     """Decode the standalone worker's right-to-left, column-addressed cells."""
     plain = re.sub(rb"\x1b\[[0-9;]*m", b"", data)
-    frames = re.findall(rb"\x1b\[9999M\x1bD(?:\x1b\[9999B)?\r((?:\x1b\[[0-9]+G[^\x1b\r\n]+)+)", plain)
+    frames = re.findall(rb"\r((?:\x1b\[[0-9]+G[^\x1b\r\n]+)+)", plain)
     return [b"".join(reversed(re.findall(rb"\x1b\[[0-9]+G([^\x1b\r\n]+)", frame)))
             for frame in frames]
 
@@ -625,13 +625,15 @@ printf '%s\n' "${COMPREPLY[@]}"
         env.update(PATH=str(wrappers) + os.pathsep + env["PATH"],
                    REAL_GIT=shutil.which("git"), TERM="xterm", DOTS_ICONS="never")
 
-        def terminal_run(args, overrides=None, interrupt=None, stderr_tty=True):
+        def terminal_run(args, overrides=None, interrupt=None, stderr_tty=True, separate_stdout=False):
             run_env = env.copy()
             run_env.update(overrides or {})
             master, slave = pty.openpty()
+            stdout_pair = pty.openpty() if separate_stdout else None
             proc = subprocess.Popen(["bash", str(CLI), "--no-config", "-C", str(repo),
                                      "sync", *args], env=run_env, stdin=subprocess.DEVNULL,
-                                    stdout=slave, stderr=slave if stderr_tty else subprocess.PIPE,
+                                    stdout=stdout_pair[1] if stdout_pair else slave,
+                                    stderr=slave if stderr_tty else subprocess.PIPE,
                                     start_new_session=True)
             os.close(slave)
             captured = b""
@@ -675,6 +677,8 @@ printf '%s\n' "${COMPREPLY[@]}"
                         os.killpg(proc.pid, signal.SIGKILL)
                         proc.communicate()
                 os.close(master)
+                if stdout_pair:
+                    for fd in stdout_pair: os.close(fd)
 
         for args, overrides, animated, colored in (
             ((), {}, True, True),
@@ -696,10 +700,17 @@ printf '%s\n' "${COMPREPLY[@]}"
                 if animated:
                     plain = re.sub(rb"\x1b\[[0-9;]*m", b"", output)
                     self.assertGreaterEqual(len({row[:1] for row in frames}), 2, output)
-                    self.assertRegex(plain, rb"\x1b\[9999M  unchanged")
+                    self.assertRegex(plain, rb"\x1b\[9999M(?:\x1b8)?  unchanged")
                 if "--json" in args:
                     self.assertTrue(json.loads(output)["complete"])
                 self.assertFalse((repo / ".git/git-it.lock").exists())
+        native = {"TERMUX__PREFIX": "/data/data/com.termux/files/usr", "NO_COLOR": "1"}
+        for separate in (False, True):
+            code, wire = terminal_run((), native, separate_stdout=separate)
+            self.assertEqual(code, 0, wire)
+            self.assertIn((b"\x1bD" * (2 if separate else 1)) + b"\r\x1b[A\x1b[9999M", wire)
+            if not separate:
+                self.assertNotIn(b"\x1bD\x1bD\r", wire)
         code, failed = terminal_run((), {"TEST_FETCH_FAIL": "1"})
         self.assertEqual(code, 1)
         self.assertTrue(any(b"Fetching" in row for row in progress_frames(failed)), failed)
@@ -707,7 +718,7 @@ printf '%s\n' "${COMPREPLY[@]}"
         self.assertIn(b"Incomplete", failed)
         for sig in (signal.SIGINT, signal.SIGTERM):
             _, interrupted = terminal_run((), interrupt=sig)
-            self.assertIn(b"\r\x1b[A\x1b[9999M", interrupted)
+            self.assertIn(b"\x1b[9999M", interrupted)
             self.assertFalse((repo / ".git/git-it.lock").exists())
         self.assertEqual(progress_frames(terminal_run((), stderr_tty=False)[1]), [])
         piped = self.cli(repo, "sync", "--color=always", env=env).stdout
@@ -1046,12 +1057,15 @@ printf '%s\n' "${COMPREPLY[@]}"
         installed = prefix / "bin/git-it"
         self.assertIn("0.1.0", self.run_cmd([str(installed), "--version"]).stdout)
         self.assertEqual(json.loads(self.run_cmd([str(installed), "-C", str(self.repo("installed")), "--json"]).stdout)["owned"], False)
+        helper = prefix / "lib/git-it/tmux_progress.py"
+        self.assertEqual(helper.read_bytes(), (PROJECT / "lib/tmux_progress.py").read_bytes())
         manual = prefix / "share/man/man1/git-it.1"
         manual.write_text(manual.read_text() + "\nlocal edit\n")
         result = self.run_cmd(["bash", str(PROJECT / "uninstall.sh"), "--prefix", str(prefix)], ok=False)
         self.assertEqual(result.returncode, 1)
         self.assertTrue(manual.exists())
         self.assertFalse(installed.exists())
+        self.assertFalse(helper.exists())
 
     def test_install_refuses_collisions_and_symlinks(self):
         prefix = self.base / "prefix"; (prefix / "bin").mkdir(parents=True)

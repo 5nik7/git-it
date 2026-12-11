@@ -223,7 +223,12 @@ field lists, version output, or generated completion source.
 Status, sync, and publish show delayed progress on stderr. The spinner marks an
 active phase. A bar measures completed repositories or steps when a total is
 known. Dots’ `none`, `spinner`, `bar`, and `both` preferences apply. The
-indicator clears before output and confirmation prompts.
+indicator redraws to the available width as you rotate a phone or resize a
+pane. It appears beneath the latest output in direct Termux sessions and on
+the bottom row in tmux and other terminals.
+It clears before results and prompts.
+The indicator reserves space below existing text, so blank lines can appear
+between results. The spinner uses ASCII when Bash indexes UTF-8 text by byte.
 
 Animation requires both stdout and stderr to be terminals and a nonempty `TERM`
 other than `dumb`. It works with default and verbose output. JSON, dry runs,

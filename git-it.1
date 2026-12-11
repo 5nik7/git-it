@@ -197,8 +197,13 @@ Inspection describes ownership as a configured owner match, not proof of access.
 Absent metadata is displayed as Not configured.
 .PP
 Status, sync and publish display delayed progress on stderr. A spinner marks
-active work and a bar shows progress when a count is known. The display
-clears before results and prompts.
+active work and a bar shows progress when a count is known. The indicator
+redraws to the available width when the terminal changes size. It appears
+beneath the latest output in direct Termux sessions and on the bottom row
+in tmux and other terminals. It clears before results and prompts. The
+indicator reserves space below existing text, so blank lines can appear
+between results.
+The spinner uses ASCII in byte-oriented shell locales.
 Both stdout and stderr must be terminals; TERM must be set and not dumb.
 JSON, dry runs and redirected output stay static even with --color always.
 The spinner also works in verbose mode. Color controls apply as usual;

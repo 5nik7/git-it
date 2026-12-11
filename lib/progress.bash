@@ -12,14 +12,54 @@ progress_symbol() {
     REPLY=$ascii
 }
 
+# Address each cell directly from right to left. A stale column clamps to
+# the current right edge and the next CHA cancels any pending automatic wrap.
+progress_span() {
+    local text=$1 style=$2 i
+    [[ -n $text ]] || return 0
+    row+=$style
+    for ((i=${#text}-1;i>=0;i--)); do
+        row+=$'\e['${column}G${text:i:1}
+        column=$((column-1))
+    done
+    row+=$reset
+}
+
+progress_clear_footer() {
+    ((PROGRESS_DRAWN)) || return 0
+    local geometry rows=${LINES:-24}
+    if command -v stty >/dev/null 2>&1 && geometry=$(stty size <&2 2>/dev/null); then
+        [[ ${geometry%% *} != 0 ]] && rows=${geometry%% *}
+    fi
+    if [[ $rows == 1 || $rows == 2 ]]; then
+        printf '\r\n' >&2
+    else
+        printf '\r\033[A\033[9999M' >&2
+    fi
+    PROGRESS_DRAWN=0
+}
+
 progress_worker() {
     local label=$1 completed=$2 total=$3 owner=$4 mode=$UI_PROGRESS
     trap - EXIT INT TERM HUP
-    local width=80 resize=1 frame=0 spinner='' shown='' plain='' bar=''
+    local width=80 height=24 resize=1 frame=0 spinner='' shown='' row column reserve
     local prefix suffix length inner filled left right empty fill body rest point
+    local install_prefix=${TERMUX__PREFIX:-${PREFIX:-}} bottom=$'\e[9999B' guard=$'\eD\eD'
+    if [[ -n ${TMUX:-}${TMUX_PANE:-} ]]; then
+        guard=$bottom$guard
+    elif [[ $install_prefix == */com.termux/files/usr ||
+            ( -n ${TERMUX_VERSION:-} && $install_prefix == */usr ) ]]; then
+        bottom=''
+    else
+        # Preserve the top of ordinary viewports when there is already room.
+        guard+=$bottom
+    fi
+    local geometry term_rows term_columns
     local reset='' fill_style='' empty_style='' boundary_style='' percent_style='' label_style=''
-    local frames=$'|/-\\'
-    if [[ $UI_ICON_MODE != never ]]; then frames='⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'; fi
+    local frames=$'|/-\\' braille='⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'
+    # Some C locales index strings by byte. Use whole, single-cell frames
+    # there without changing Git's environment or the caller's locale.
+    if [[ $UI_ICON_MODE != never && ${#braille} == 10 ]]; then frames=$braille; fi
     progress_symbol left '[' '['; left=$REPLY
     progress_symbol right ']' ']'; right=$REPLY
     progress_symbol empty '-' '-'; empty=$REPLY
@@ -33,9 +73,9 @@ progress_worker() {
         printf -v label_style '\033[%sm' "${UI_COLORS[94]:-94}"
     fi
     # The function can return on EOF before the worker shell's EXIT trap runs.
-    # Store its last drawn width in that process, outside function-local scope.
-    PROGRESS_DRAWN_WIDTH=0
-    trap 'if ((PROGRESS_DRAWN_WIDTH)); then printf "\r%*s\r" "$PROGRESS_DRAWN_WIDTH" "" >&2; fi' EXIT
+    # Keep cleanup state in that process, outside function-local scope.
+    PROGRESS_DRAWN=0
+    trap progress_clear_footer EXIT
     trap 'exit 0' HUP TERM
     trap 'resize=1' WINCH
     while kill -0 "$owner" 2>/dev/null; do
@@ -44,58 +84,81 @@ progress_worker() {
         local rc=0
         IFS= read -r -t 0.15 _ || rc=$?
         ((rc>128)) || break
-        if ((resize)); then
-            width=${COLUMNS:-80}
+        # A background worker may miss WINCH. Refresh periodically even when
+        # the Git child is quiet and the inherited shell dimensions are stale.
+        if ((resize || frame % 3 == 0)); then
+            width=${COLUMNS:-80} height=${LINES:-24}
             if command -v stty >/dev/null 2>&1; then
-                local geometry='' term_columns=''
-                geometry=$(stty size <&2 2>/dev/null) && term_columns=${geometry##* }
-                [[ $term_columns =~ ^[1-9][0-9]{0,3}$ ]] && width=$term_columns
+                if geometry=$(stty size <&2 2>/dev/null); then
+                    term_rows=${geometry%% *} term_columns=${geometry##* }
+                    [[ $term_rows =~ ^[1-9][0-9]{0,3}$ ]] && height=$term_rows
+                    [[ $term_columns =~ ^[1-9][0-9]{0,3}$ ]] && width=$term_columns
+                fi
             fi
             [[ $width =~ ^[1-9][0-9]{0,3}$ ]] || width=80
+            [[ $height =~ ^[1-9][0-9]{0,3}$ ]] || height=24
             ((width>1)) && ((width-=1))
-            if ((PROGRESS_DRAWN_WIDTH>width)); then PROGRESS_DRAWN_WIDTH=$width; fi
             resize=0
         fi
-        prefix='' suffix='' bar='' plain='' shown=$label
+        ((frame+=1))
+        if ((height<3 || width<2)); then progress_clear_footer; continue; fi
+        prefix='' suffix='' shown=$label inner=0 row=''
         if [[ $mode != bar ]]; then spinner=${frames:frame%${#frames}:1}; prefix="$spinner "; fi
         if ((total>0)); then suffix=" $completed/$total $((completed*100/total))%"; fi
         length=$((width-${#prefix}-${#suffix}))
         if [[ $mode != spinner && ( $mode == bar || $total -gt 0 ) ]]; then
             inner=$((length-${#left}-${#right}-1))
             if ((inner>0)); then
-                # Keep room for the activity name, especially on narrow panes.
-                ((inner<=24)) || inner=24
-                if ((inner>length/2)); then inner=$((length/2)); fi
+                # Clip the activity only after reserving room for the meter.
+                reserve=$((inner < 8 ? 1 : 8))
+                length=$((inner-reserve))
+                ((length<=${#label})) || length=${#label}
+                inner=$((inner-length))
                 if ((inner>0)); then
                     if ((total)); then
                         filled=$((completed*inner/total))
                         printf -v body '%*s' "$filled" ''; body=${body// /"$fill"}
                         printf -v rest '%*s' "$((inner-filled))" ''; rest=${rest// /"$empty"}
-                        bar=$fill_style$body$reset$empty_style$rest$reset
                     else
                         point=$((frame%inner))
                         printf -v body '%*s' "$point" ''; body=${body// /"$empty"}
                         printf -v rest '%*s' "$((inner-point-1))" ''; rest=${rest// /"$empty"}
-                        bar=$empty_style$body$reset$fill_style$fill$reset$empty_style$rest$reset
                     fi
-                    bar=" $boundary_style$left$reset$bar$boundary_style$right$reset"
-                    length=$((length-inner-${#left}-${#right}-1))
                 fi
             fi
         fi
         ((length>=0)) || length=0
         shown=${shown:0:length}
         if ((width<${#suffix}+${#prefix})); then
-            plain=${suffix# }; [[ -n $plain ]] || plain=$spinner
-            plain=${plain:0:width}
-            PROGRESS_DRAWN_WIDTH=${#plain}
-            printf '\r%s%s%s' "$percent_style" "$plain" "$reset" >&2
+            shown=${suffix# }; [[ -n $shown ]] || shown=$spinner
+            shown=${shown:0:width}
+            column=${#shown}
+            progress_span "$shown" "$percent_style"
         else
-            PROGRESS_DRAWN_WIDTH=$((${#prefix}+${#shown}+${#suffix}))
-            [[ -z $bar ]] || ((PROGRESS_DRAWN_WIDTH+=inner+${#left}+${#right}+1))
-            printf '\r%s%s%s%s%s%s%s%s%s%s' "$fill_style" "$prefix" "$reset" "$label_style" "$shown" "$reset" "$bar" "$percent_style" "$suffix" "$reset" >&2
+            column=$((${#prefix}+${#shown}+${#suffix}))
+            if ((inner>0)); then column=$((column+1+${#left}+inner+${#right})); fi
+            progress_span "$suffix" "$percent_style"
+            if ((inner>0)); then
+                progress_span "$right" "$boundary_style"
+                progress_span "$rest" "$empty_style"
+                if ((total)); then
+                    progress_span "$body" "$fill_style"
+                else
+                    progress_span "$fill" "$fill_style"
+                    progress_span "$body" "$empty_style"
+                fi
+                progress_span " $left" "$boundary_style"
+            fi
+            progress_span "$shown" "$label_style"
+            progress_span "$prefix" "$fill_style"
         fi
-        ((frame+=1))
+        # A blank guard above the activity protects any unterminated report.
+        # Direct Termux draws inline. Other terminals pin to the bottom;
+        # this also keeps tmux from moving the active row into pane history.
+        reserve=''
+        ((PROGRESS_DRAWN)) || reserve=$guard
+        PROGRESS_DRAWN=1
+        printf '%s\r\033[A\033[9999M\033D%s\r%s\r' "$reserve" "$bottom" "$row" >&2
     done
 }
 

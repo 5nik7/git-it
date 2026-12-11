@@ -5,9 +5,11 @@ import os
 import pty
 import re
 import select
+import shutil
 import struct
 import subprocess
 import termios
+import time
 import unittest
 
 import test_git_it as fixtures
@@ -282,18 +284,28 @@ class PresentationTests(unittest.TestCase):
         # Give the renderer separate ttys, so its stderr and the permanent
         # stdout report can be checked independently.
         script = ('source "$1/lib/core.bash"; source "$1/lib/progress.bash"; '
-                  'JSON=0; COLOR=auto; colors; '
+                  'JSON=0; COLOR=auto; colors; glyph=⠋; saved_locale=${LC_ALL-}; '
                   'progress_start "Reading repositories" 1 4; sleep 0.55; '
-                  'progress_stop; printf "Finished\\n"')
-        self.env.update(COLUMNS="40", NO_COLOR="1")
-        for mode in ("both", "bar", "spinner", "none"):
-            with self.subTest(mode=mode):
+                  'progress_stop; [[ ${LC_ALL-} == "$saved_locale" && $NO_COLOR == 1 ]] || exit 1; '
+                  'printf "Finished %d\\n" "${#glyph}"')
+        self.env.update(COLUMNS="40", NO_COLOR="1", DOTS_ICONS="always")
+        self.env.pop("TMUX", None)
+        self.env.pop("TMUX_PANE", None)
+        cases = (("both", None, False), ("bar", None, False), ("spinner", None, False),
+                 ("none", None, False), ("both", "C", False), ("both", None, True))
+        for mode, locale, generic in cases:
+            with self.subTest(mode=mode, locale=locale, generic=generic):
+                env = dict(self.env, DOTS_PROGRESS=mode)
+                if locale: env["LC_ALL"] = locale
+                if generic:
+                    for name in ("TERMUX__PREFIX", "PREFIX", "TERMUX_VERSION"):
+                        env.pop(name, None)
                 # setup supplies a real slave TTY, without any controlling terminal.
                 out, stdout = pty.openpty()
                 err, stderr = pty.openpty()
                 try:
                     result = subprocess.run(["bash", "-uc", script, "bash", str(fixtures.PROJECT)],
-                                            env=dict(self.env, DOTS_PROGRESS=mode),
+                                            env=env,
                                             stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr, timeout=8)
                     self.assertEqual(result.returncode, 0)
                     # Keep slaves open and read only bytes known to be available.
@@ -303,16 +315,123 @@ class PresentationTests(unittest.TestCase):
                             data += os.read(fd, 8192)
                         return data.decode("utf-8")
                     stdout_text, stderr_text = receive(out), receive(err)
-                    self.assertEqual(stdout_text.strip(), "Finished")
+                    self.assertRegex(stdout_text.strip(), r"^Finished [13]$")
+                    multibyte = stdout_text.strip() == "Finished 1"
                     if mode == "none":
                         self.assertEqual(stderr_text, "")
                     else:
-                        self.assertIn("25%", stderr_text)
-                        self.assertIn("1/4", stderr_text)
-                        self.assertEqual("[" in stderr_text, mode != "spinner")
-                        self.assertEqual(bool(re.search("[⠋⠙⠹⠸]", stderr_text)), mode != "bar")
-                        self.assertNotIn("\x1b", stderr_text)
-                        self.assertTrue(stderr_text.endswith("\r"))
+                        if generic:
+                            self.assertTrue(stderr_text.startswith("\x1bD\x1bD\x1b[9999B"))
+                        frames = fixtures.progress_frames(stderr_text.encode())
+                        self.assertTrue(frames, stderr_text)
+                        for frame in frames:
+                            self.assertIn(b"1/4 25%", frame)
+                            self.assertEqual(b"[" in frame, mode != "spinner")
+                            spinners = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏" if multibyte else "|/-\\"
+                            self.assertEqual(frame.decode()[0] in spinners, mode != "bar")
+                            if not multibyte: self.assertTrue(frame.isascii(), frame)
+                        self.assertNotRegex(stderr_text, r"\x1b\[[0-9;]*m")
+                        self.assertTrue(stderr_text.endswith("\r\x1b[A\x1b[9999M"))
                 finally:
                     for fd in (out, stdout, err, stderr):
                         os.close(fd)
+
+    @unittest.skipUnless(shutil.which("tmux"), "private tmux required for screen history")
+    def test_resizing_a_live_footer_preserves_output_and_wrap_mode(self):
+        for wrap in ("on", "off"):
+            with self.subTest(wrap=wrap):
+                self.resize_footer(wrap)
+
+    def resize_footer(self, wrap):
+        root = self.fixture.base / wrap
+        root.mkdir()
+        tmux = ["tmux", "-S", str(root / "socket"), "-f", os.devnull]
+        env = dict(self.env, HOME=str(root), TMUX_TMPDIR=str(root), TERM="xterm-256color",
+                   DOTS_PROGRESS="both", DOTS_ICONS="never", NO_COLOR="1", COLUMNS="999")
+        env.pop("TMUX", None)
+
+        def run(*args, check=True):
+            return subprocess.run([*tmux, *args], env=env, check=check, timeout=5,
+                                  capture_output=True, text=True).stdout
+
+        def screen():
+            return run("capture-pane", "-p", "-S", "-", "-t", "fixture").splitlines()
+
+        def wait(check):
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                if check(): return
+                time.sleep(.02)
+            self.fail(screen())
+
+        script = '''
+source "$1/lib/core.bash"
+source "$1/lib/progress.bash"
+JSON=0 COLOR=auto
+colors
+[[ $3 != off ]] || printf '\\033[?7l'
+for ((i=0;i<$4;i++)); do printf 'Keep %02d\\n' "$i"; done
+printf 'Report'
+[[ $3 == off ]] || printf '\\n'
+# Hold the old size across a real pane resize to make stale geometry deterministic.
+fixture_root=$2
+stty() {
+    local size
+    size=$(command stty "$@") || return
+    if [[ -f $fixture_root/arm && ! -f $fixture_root/measured ]]; then
+        : > "$fixture_root/measured"
+        while [[ ! -f $fixture_root/release ]]; do sleep .01; done
+    elif [[ -f $fixture_root/measured && ! -f $fixture_root/refresh ]]; then
+        : > "$fixture_root/painted"
+        while [[ ! -f $fixture_root/refresh ]]; do sleep .01; done
+    fi
+    printf '%s\\n' "$size"
+}
+printf -v path 'Repository %0120d' 0
+progress_start "$path" 1 4
+while [[ ! -f $2/finish ]]; do sleep .01; done
+progress_stop
+if [[ $3 == off ]]; then printf ' complete\\n'; else printf 'Complete\\n'; fi
+sleep 6
+'''
+        count = 35 if wrap == "on" else 2
+        kept = [f"Keep {i:02}" for i in range(count)] + ["Report"]
+        try:
+            run("new-session", "-d", "-s", "fixture", "-x", "40", "-y", "32",
+                "bash", "--noprofile", "--norc", "-uc", script, "bash",
+                str(fixtures.PROJECT), str(root), wrap, str(count))
+            def ready(width):
+                rows = screen()
+                transient = [r for r in rows if r and r not in kept]
+                return (len(transient) == 1 and rows[-1] == transient[0]
+                        and len(transient[0]) == width - 1
+                        and transient[0].endswith("1/4 25%")
+                        and [r for r in rows if r in kept] == kept)
+            wait(lambda: ready(40))
+            run("resize-window", "-t", "fixture", "-x", "132", "-y", "15")
+            wait(lambda: ready(132))
+            (root / "arm").touch()
+            wait(lambda: (root / "measured").exists())
+            run("resize-window", "-t", "fixture", "-x", "32", "-y", "40")
+            (root / "release").touch()
+            wait(lambda: (root / "painted").exists())
+            stale = [line for line in screen() if line]
+            self.assertEqual([r for r in stale if r], kept + [stale[-1]])
+            self.assertIn("Repository ", stale[-1])
+            self.assertLessEqual(len(stale[-1]), 32)
+            (root / "refresh").touch()
+            wait(lambda: ready(32))
+            run("set-option", "-g", "status", "off")
+            for w, h in ((40, 24), (120, 24), (40, 24), (120, 9), (80, 18), (40, 22), (80, 18)):
+                run("resize-window", "-t", "fixture", "-x", str(w), "-y", str(h))
+                wait(lambda: ready(w))
+            (root / "finish").touch()
+            final = kept + ["Complete"] if wrap == "on" else kept + [" complete"]
+            wait(lambda: final[-1] in screen())
+            self.assertEqual([line for line in screen() if line], final)
+            self.assertEqual(run("display-message", "-p", "-t", "fixture", "#{wrap_flag}").strip(),
+                             "1" if wrap == "on" else "0")
+        finally:
+            for marker in ("release", "refresh", "finish"):
+                (root / marker).touch()
+            run("kill-server", check=False)

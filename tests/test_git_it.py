@@ -17,6 +17,14 @@ PROJECT = Path(__file__).resolve().parents[1]
 CLI = PROJECT / "git-it"
 
 
+def progress_frames(data):
+    """Decode the standalone worker's right-to-left, column-addressed cells."""
+    plain = re.sub(rb"\x1b\[[0-9;]*m", b"", data)
+    frames = re.findall(rb"\x1b\[9999M\x1bD(?:\x1b\[9999B)?\r((?:\x1b\[[0-9]+G[^\x1b\r\n]+)+)", plain)
+    return [b"".join(reversed(re.findall(rb"\x1b\[[0-9]+G([^\x1b\r\n]+)", frame)))
+            for frame in frames]
+
+
 class GitItTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix="git-it-test-")
@@ -612,6 +620,8 @@ printf '%s\n' "${COMPREPLY[@]}"
         shim.chmod(0o700)
         env = self.env.copy()
         env.pop("NO_COLOR", None)
+        env.pop("TMUX", None)
+        env.pop("TMUX_PANE", None)
         env.update(PATH=str(wrappers) + os.pathsep + env["PATH"],
                    REAL_GIT=shutil.which("git"), TERM="xterm", DOTS_ICONS="never")
 
@@ -627,8 +637,17 @@ printf '%s\n' "${COMPREPLY[@]}"
             captured = b""
             sent_signal = False
             try:
-                deadline = time.monotonic() + 15
+                # Git subprocess startup varies on loaded phones. Give the
+                # operation the same budget as other command fixtures, then
+                # check separately for a worker still holding the PTY open.
+                deadline = time.monotonic() + 40
+                closed_by = None
                 while time.monotonic() < deadline:
+                    if proc.poll() is not None:
+                        if closed_by is None:
+                            closed_by = time.monotonic() + 3
+                        elif time.monotonic() > closed_by:
+                            self.fail("spinner kept the terminal open after sync exited")
                     if select.select([master], [], [], 0.1)[0]:
                         try:
                             chunk = os.read(master, 4096)
@@ -637,11 +656,11 @@ printf '%s\n' "${COMPREPLY[@]}"
                         if not chunk:
                             break
                         captured += chunk
-                        if interrupt and b"Fetching" in captured and not sent_signal:
+                        if interrupt and not sent_signal and any(b"Fetching" in row for row in progress_frames(captured)):
                             os.killpg(proc.pid, interrupt)
                             sent_signal = True
                 else:
-                    self.fail("spinner left the terminal open after the operation")
+                    self.fail("sync did not finish within the fixture timeout")
                 proc.communicate(timeout=5)
                 if interrupt:
                     self.assertTrue(sent_signal)
@@ -649,7 +668,12 @@ printf '%s\n' "${COMPREPLY[@]}"
                 return proc.returncode, captured
             finally:
                 if proc.poll() is None:
-                    os.killpg(proc.pid, signal.SIGKILL); proc.communicate()
+                    os.killpg(proc.pid, signal.SIGTERM)
+                    try:
+                        proc.communicate(timeout=3)
+                    except subprocess.TimeoutExpired:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                        proc.communicate()
                 os.close(master)
 
         for args, overrides, animated, colored in (
@@ -666,26 +690,26 @@ printf '%s\n' "${COMPREPLY[@]}"
             with self.subTest(args=args, overrides=overrides):
                 code, output = terminal_run(args, overrides)
                 self.assertEqual(code, 0, output)
-                self.assertEqual(b"Fetching" in output, animated)
-                self.assertEqual(b"\x1b[" in output, colored)
+                frames = [row for row in progress_frames(output) if b"Fetching" in row]
+                self.assertEqual(bool(frames), animated)
+                self.assertEqual(bool(re.search(rb"\x1b\[[0-9;]*m", output)), colored)
                 if animated:
                     plain = re.sub(rb"\x1b\[[0-9;]*m", b"", output)
-                    frames = re.findall(rb"\r([|/\\-]) Fetching", plain)
-                    self.assertGreaterEqual(len(set(frames)), 2, output)
-                    self.assertRegex(plain, rb"\r +\r  unchanged")
+                    self.assertGreaterEqual(len({row[:1] for row in frames}), 2, output)
+                    self.assertRegex(plain, rb"\x1b\[9999M  unchanged")
                 if "--json" in args:
                     self.assertTrue(json.loads(output)["complete"])
                 self.assertFalse((repo / ".git/git-it.lock").exists())
         code, failed = terminal_run((), {"TEST_FETCH_FAIL": "1"})
         self.assertEqual(code, 1)
-        self.assertIn(b"Fetching", failed)
+        self.assertTrue(any(b"Fetching" in row for row in progress_frames(failed)), failed)
         self.assertIn(b"failed", failed)
         self.assertIn(b"Incomplete", failed)
         for sig in (signal.SIGINT, signal.SIGTERM):
             _, interrupted = terminal_run((), interrupt=sig)
-            self.assertRegex(interrupted, rb"\r +\r")
+            self.assertIn(b"\r\x1b[A\x1b[9999M", interrupted)
             self.assertFalse((repo / ".git/git-it.lock").exists())
-        self.assertNotIn(b"Fetching", terminal_run((), stderr_tty=False)[1])
+        self.assertEqual(progress_frames(terminal_run((), stderr_tty=False)[1]), [])
         piped = self.cli(repo, "sync", "--color=always", env=env).stdout
         self.assertNotIn("Fetching", piped)
         self.assertNotIn("\r", piped)

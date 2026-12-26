@@ -465,6 +465,8 @@ def render(snapshot, opts, width=None, plain=False, *, section='all', related=Tr
             fields['remote-branch'] = []
         fields['remote'] = join([fields['remote-branch'], fields['divergence']])
         include = [k for k in view['layout'] if not reduced or k in ('branch', 'divergence', 'flags')]
+        if section == 'parent':
+            include = [k for k in include if k not in ('name', 'host')]
         if role == 'active' and section in ('identity', 'status'):
             identity = ('host', 'name', 'branch', 'remote-branch')
             include = [k for k in include if (k in identity) == (section == 'identity')]

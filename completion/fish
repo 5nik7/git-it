@@ -19,7 +19,7 @@ function __git_it_context
                 test "$cmd" != root; or set cmd status
             case --sync
                 set cmd sync
-            case wiki submodule submodules
+            case mux wiki submodule submodules
                 contains -- scope $argv
                 return
             case info path status sync publish
@@ -30,7 +30,7 @@ function __git_it_context
 end
 
 complete -c git-it -f
-complete -c git-it -n '__git_it_context root' -a 'info path status sync publish submodules submodule wiki'
+complete -c git-it -n '__git_it_context root' -a 'info path mux status sync publish submodules submodule wiki'
 complete -c git-it -n '__git_it_context root' -l status -s s -d 'Show local repository changes'
 complete -c git-it -n '__git_it_context root' -l sync -d 'Synchronize repository tree'
 complete -c git-it -s C -l directory -r -a '(__fish_complete_directories)' -d 'Working directory'

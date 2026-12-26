@@ -12,7 +12,7 @@ _git_it() {
             --remote) [[ $cmd == sync ]] || value=1 ;;
             -s|--status) if [[ -z $cmd ]]; then cmd=status; command_option=$word; fi ;;
             --sync) cmd=sync; command_option=$word ;;
-            wiki|submodule|submodules)
+            mux|wiki|submodule|submodules)
                 local row kind candidate description role
                 local -a commands options values input
                 input=("${(@Q)words[2,CURRENT]}")
@@ -94,7 +94,7 @@ _git_it() {
     if [[ $state == command ]]; then
         local -a commands=(
             'info:Show repository metadata' 'path:Show repository paths'
-            'status:Show working tree changes' 'sync:Synchronize the repository tree'
+            'mux:Render local Git status for tmux' 'status:Show working tree changes' 'sync:Synchronize the repository tree'
             'publish:Preview and publish changes' 'submodule:Select a registered child by name'
             'submodules:Inspect registered descendants' 'wiki:Inspect the associated wiki'
         )

@@ -126,6 +126,7 @@ With no command, show help. Outside a Git worktree, also warn and exit 3.
 
 Commands:
   info                    Local repository and remote summary
+  mux                     Render a local Git snapshot for tmux (Python 3)
   path                    Verified repository ancestry and directory fields
   status, -s, --status    Local changes in the repository and its submodules
   sync, --sync            Update parent, then nested submodules
@@ -200,6 +201,7 @@ load_config() {
         case $key in
             git-it.owner) [[ $value == */* && $value != *$'\n'* ]] || die 2 'owner must be host/namespace'; OWNERS+=("$value") ;;
             git-it.hostalias) [[ $value == *=* ]] || die 2 'hostAlias must be alias=hostname'; HOST_ALIASES+=("$value") ;;
+            git-it.mux) ;; # Validated by the optional mux helper.
             git-it.color) [[ $COLOR_SET == 1 ]] || COLOR=$value; configured_color=1 ;;
             *) die 2 "unknown configuration key: $key" ;;
         esac
@@ -219,6 +221,23 @@ main() {
         # shellcheck source=lib/completion.bash
         source "$LIB/completion.bash"; complete_scope "$@"; return
     fi
+    # Recognize only a leading mux leaf after supported global arguments.
+    # Pass data through unchanged, including option values named "mux".
+    local -a mux_args=()
+    local i
+    for ((i=1; i<=$#; i++)); do
+        case ${!i} in
+            -C|--directory|--config)
+                mux_args+=("${!i}"); ((i+=1))
+                (( i <= $# )) || break
+                mux_args+=("${!i}") ;;
+            --directory=*|--config=*|--no-config|--json) mux_args+=("${!i}") ;;
+            mux)
+                command -v python3 >/dev/null || die 3 'git-it mux requires Python 3'
+                exec python3 -B "$LIB/mux.py" "${mux_args[@]}" "${@:$((i+1))}" ;;
+            *) break ;;
+        esac
+    done
     local arg command_set=0 selector=0 show_help=0 show_version=0 completion_shell='' https=0
     local collection=0 need_name=0 scope_path='' all_submodules=0 no_wiki=0 literal=0 query=''
     local -a scope_names=()

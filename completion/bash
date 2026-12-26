@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 _git_it() {
     local cur=${COMP_WORDS[COMP_CWORD]} cmd='' value='' word opts i
-    local commands='info path status sync publish submodule submodules wiki'
+    local commands='info path mux status sync publish submodule submodules wiki'
     local global='-C --directory --config --no-config --color --no-color --no-progress -v --verbose --completion -h --help -V --version'
     local inspect='--get -f --format --list-fields -i --icon --remote -o --owner -H --host -r --repo -p --protocol -R --url --https -n --no-newline'
     local view='--view --short -s --full-paths'
@@ -15,7 +15,7 @@ _git_it() {
             --remote) [[ $cmd == sync ]] || value=$word ;;
             -s|--status) [[ $cmd ]] || cmd=status ;;
             --sync) cmd=sync ;;
-            wiki|submodules|submodule)
+            mux|wiki|submodules|submodule)
                 local kind candidate
                 while IFS=$'\t' read -r kind candidate _; do
                     case $kind in

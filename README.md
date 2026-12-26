@@ -263,6 +263,46 @@ access. No owner is hardcoded. Publication checks the effective push URL, includ
 `pushurl`, rather than author identity or fetch URL. Local paths are not treated
 as owned remote destinations. SSH aliases require an explicit hostAlias mapping.
 
+## Git status for tmux
+
+`git-it mux` needs Git and Python 3. The installer includes the standalone
+Python helpers. Use it directly from a checkout, including without Dots.
+
+```sh
+git-it mux --plain --width 40
+git-it mux -C ./lib --scope parents --json
+git-it mux --scope children --depth 2 --timeout-ms 2000 --no-stats
+```
+
+The default is one escaped tmux segment. `--plain` removes the styles.
+`--width` limits display cells. `--json` returns the full schema-1 snapshot
+with `active`, `complete`, `repositories` and `links`. File counts stay local
+to each worktree. Changed pointers use `↕`. Stats count unstaged tracked
+line changes. The active checkout comes first, followed by verified parents
+and changed descendants. Choose `current`, `parents`, `children` or `both`
+(default). Depth defaults to eight levels each way, zero limits output to
+the active checkout. Limits default to 64 repositories and three seconds.
+Outside Git the command succeeds with empty text. Missing children, unsafe
+registrations and timeouts give incomplete results and exit 1.
+
+To customize the layout, set `git-it.mux` to a JSON object in the existing
+Git configuration file. For example, with an existing configuration directory,
+
+```sh
+git config --file "${XDG_CONFIG_HOME:-$HOME/.config}/git-it/config" git-it.mux \
+  '{"active":{"layout":["branch","remote","flags","stats"]},"symbols":{"modified":"!"},"styles":{"child":{"fg":"cyan","bold":true}}}'
+```
+
+Use `active`, `parent` and `child` layouts with `name`, `host`, `branch`,
+`remote-branch`, `divergence`, `remote`, `flags`, `stats` and literal strings.
+Set `icon` per role. `overrides` accepts an array of objects with an absolute
+outermost `root`, an exact registered `path` such as `lib/a` and optional
+`icon`, `layout`, `fg`, `bg` and font attributes. The branch limit defaults
+to 24 cells. Set `branch_max_len`, `branch_trim`, `ellipsis`, `hide_clean`,
+`swap_divergence`, `divergence_space`, `flags_without_count` and `separator`
+to change the compact format. Command options override this file and any
+published Dots tmux defaults. `--no-config` uses built-in defaults.
+
 ## Recursive local status
 
 ```bash

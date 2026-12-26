@@ -73,6 +73,25 @@ class GitItTest(unittest.TestCase):
         self.git(repo, "commit", "-m", "initial")
         return repo
 
+    def test_mux_without_dots(self):
+        repo = self.repo('nested path')
+        self.git(repo, 'remote', 'add', 'origin', 'git@alias:org/test.git')
+        self.git(repo, 'config', '--file', str(self.config), 'git-it.hostAlias', 'alias=github.com')
+        def configure(value):
+            self.git(repo, 'config', '--file', str(self.config), 'git-it.mux', json.dumps(value))
+        configure(dict(active=dict(layout=['branch','host','literal']), scope='current'))
+        self.assertEqual(self.cli(repo, 'mux', '--plain').stdout, 'main 󰊤 literal\n')
+        data = json.loads(self.cli(repo, 'mux', '--json').stdout)
+        self.assertEqual(data['active'], str(repo.resolve()))
+        self.assertEqual(data['schema'], 1)
+        self.assertIn('parents', self.run_cmd(['bash',str(CLI),'__complete-scope','mux','--scope','p']).stdout)
+        configure(dict(symbols=dict(branch='B'),styles=dict(active=dict(fg='#aabbcc'))))
+        themed = self.cli(repo,'mux').stdout
+        self.assertIn('fg=#aabbcc',themed)
+        self.assertIn('Bmain',themed)
+        configure(dict(depth=-1))
+        self.assertEqual(self.cli(repo,'mux',ok=False).returncode,2)
+
     def remote_repo(self, name):
         source = self.repo(name + "-source")
         bare = self.base / (name + ".git")
@@ -146,7 +165,7 @@ printf '%s\n' "${COMPREPLY[@]}"
 ''', 'fixture', str(completion)])
         commands = {word for word in other.stdout.splitlines() if not word.startswith('-')}
         self.assertEqual({word for _, word in rows}, commands)
-        self.assertEqual(commands, {'info', 'path', 'status', 'sync', 'publish', 'wiki', 'submodule', 'submodules'})
+        self.assertEqual(commands, {'info', 'path', 'mux', 'status', 'sync', 'publish', 'wiki', 'submodule', 'submodules'})
 
     def test_icon_outside_repo_is_empty(self):
         self.assertEqual(self.cli(self.base, "-i").stdout, "")
@@ -941,6 +960,20 @@ printf '%s\n' "${COMPREPLY[@]}"
                 if shutil.which(shell):
                     self.run_cmd([shell, "-n", str(installed)])
         bash_completion = str(prefix / destinations["bash"])
+        env = dict(self.env, PATH=str(prefix / 'bin') + os.pathsep + self.env['PATH'])
+        result = self.run_cmd(['bash', '-c', 'source "$1"; COMP_WORDS=(git-it mux --scope p); '
+                               'COMP_CWORD=3; _git_it; printf "%s\\n" "${COMPREPLY[@]}"',
+                               'fixture', bash_completion], env=env)
+        self.assertEqual(result.stdout, 'parents\n')
+        if shutil.which('zsh'):
+            result = self.run_cmd(['zsh','-f','-c',
+                '_describe() { print -rl -- "${(@P)4}"; }; words=(git-it mux --scope p); '
+                'PREFIX=p; CURRENT=4; source "$1"', 'fixture', str(prefix/destinations['zsh'])], env=env)
+            self.assertIn('parents:', result.stdout)
+        if shutil.which('fish'):
+            result = self.run_cmd(['fish','--no-config','-c',
+                'source $argv[1]; complete -C "git-it mux --scope p"', str(prefix/destinations['fish'])], env=env)
+            self.assertIn('parents', result.stdout)
         for word, expected in (("--col", "--color"), ("-h", "-h"), ("-V", "-V"), ("-m", "-m"),
                                ("--verb", "--verbose"), ("-v", "-v"), ("--no-prog", "--no-progress")):
             result = self.run_cmd(["bash", "-c", 'source "$1"; COMP_WORDS=(git-it "$2"); '

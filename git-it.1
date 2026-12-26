@@ -20,6 +20,18 @@ Show the local repository summary alone.
 .B path
 Show the current root, or format verified repository ancestry.
 .TP
+.B mux
+Render an escaped tmux segment for the current directory using Python 3.
+Use --plain for unstyled text or --json for a schema-1 snapshot.
+Use --width N to limit display cells and --no-stats to skip line totals.
+Choose --scope current, parents, children or both (default).
+Use --depth N for levels in each direction (default 8, zero for current)
+and --timeout-ms N for the deadline (default 3000).
+The git-it.mux configuration key takes a JSON object with role layouts,
+symbols, styles and exact local path overrides.
+Outside Git, text is empty and the command succeeds.
+Unavailable registered children produce incomplete status and exit 1.
+.TP
 .B status, -s, --status
 Report the selected worktree and registered submodules parent first.
 Group changed files by index and worktree state. Show cached tracking counts

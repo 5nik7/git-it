@@ -50,7 +50,7 @@ complete_scope() {
         else
             case $arg in
                 --) literal=1 ;;
-                -C|--directory|--depth|--view|--color|--completion|--config|--message|-m) pending=$arg ;;
+                -C|--directory|--width|--scope|--timeout-ms|--depth|--view|--color|--completion|--config|--message|-m) pending=$arg ;;
                 --directory=*|-C=*) directory=${arg#*=} ;;
                 -*) ;;
                 *) positional+=("$arg") ;;
@@ -66,6 +66,7 @@ complete_scope() {
         case $pending in
             -C|--directory) printf 'directory\t\t\n' ;;
             --config) printf 'file\t\t\n' ;;
+            --scope) for arg in current parents children both; do scope_candidate value "$lead$arg" Scope; done ;;
             --view) for arg in default short verbose; do scope_candidate value "$lead$arg" View; done ;;
             --color) for arg in auto always never; do scope_candidate value "$lead$arg" Policy; done ;;
             --completion) for arg in bash zsh fish; do scope_candidate value "$lead$arg" Shell; done ;;
@@ -88,11 +89,13 @@ complete_scope() {
         else selected=1
         fi
     done
-    case $scope in wiki|submodule|submodules) ;; *) return 0 ;; esac
+    case $scope in mux|wiki|submodule|submodules) ;; *) return 0 ;; esac
     if (( ! literal )) && [[ $prefix == -* ]]; then
         local -a flags=(-C --directory --config --no-config --color --no-color --no-progress --completion
                         -h --help -V --version --json)
-        if (( ! expecting_name )); then
+        if [[ $scope == mux ]]; then
+            flags=(-C --directory --config --no-config --json --plain --scope --depth --width --timeout-ms --no-stats -h --help)
+        elif (( ! expecting_name )); then
             flags+=(--view --full-paths -s --short -v --verbose)
             case $scope:$action in
                 submodules:) flags+=(--details --depth) ;;
@@ -122,6 +125,11 @@ complete_scope() {
                 -v|--verbose) description='Show additional details' ;;
                 -s|--short) description='Use compact output' ;;
                 --full-paths) description='Show absolute paths' ;;
+                --scope) description='Select related repositories' ;;
+                --plain) description='Print unstyled text' ;;
+                --width) description='Limit display cells' ;;
+                --no-stats) description='Skip line totals' ;;
+                --timeout-ms) description='Limit collection time' ;;
                 --depth) description='Limit submodule levels' ;;
                 --details) description='Show remote and commit details' ;;
                 --dirty) description='Show changed or blocked entries' ;;
